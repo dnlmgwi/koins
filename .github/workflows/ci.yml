@@ -1,0 +1,67 @@
+name: Momo checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.13.1
+      - run: npm install --global pnpm@12.21.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm exec changeset status --since=HEAD
+  # Starts the deployed files for real, without HTTPS or any payment.
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MOMO_DOMAIN: momo.example
+      OWNER_PASSWORD: ci-owner-password
+      ENGINE_PASSWORD: ci-engine-password
+      PAWAPAY_TOKEN: not-a-real-token
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: docker compose build admin
+      - name: workerd in the image can make HTTPS requests
+        run: >
+          docker run --rm momo sh -c "workerd serve checks/workerd/https.capnp & sleep 2;
+          node -e \"fetch('http://127.0.0.1:8090/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))\""
+      - run: docker compose up --wait --wait-timeout 120 gateway
+      - name: A sandbox database is refused in production
+        run: "! docker compose run --rm -T -e PAWAPAY_ENVIRONMENT=production admin"
+      - name: A key works, survives a restart and can be revoked
+        run: |
+          key=$(docker compose run --rm -T admin keys create --app tili --name ci --allow read,wallet.manage)
+          ask() { docker compose exec -T gateway node -e "fetch('http://127.0.0.1:8080/v1/merchants/ci/wallets', { method: 'POST', headers: { authorization: 'Bearer $key' }, body: JSON.stringify({ key: 'a', currency: 'MWK', type: 'hybrid' }) }).then(r => console.log(r.status))"; }
+          test "$(ask)" = 201
+          docker compose restart postgres gateway
+          docker compose up --wait --wait-timeout 120 gateway
+          test "$(ask)" = 201
+          docker compose run --rm -T admin keys revoke "$(echo "$key" | cut -d_ -f2)"
+          test "$(ask)" = 401
+      - name: The practice restore in docs/backup.md works
+        run: |
+          key=$(docker compose run --rm -T admin keys create --app tili --name restore --allow read,payout,wallet.manage)
+          ask() { docker compose exec -T gateway node -e "fetch('http://127.0.0.1:8080/v1/merchants/ci/$2', { method: '$1', headers: { authorization: 'Bearer $key' }, body: process.argv[1] }).then(async r => console.log(r.status, await r.text()))" "$3"; }
+          wallet='{"key":"a","currency":"MWK","type":"hybrid"}'
+          before=$(ask POST wallets "$wallet")
+          docker compose exec -T postgres pg_dump -U postgres -Fc momo > momo.dump
+          docker compose down --volumes
+          docker compose up --build --wait postgres
+          docker compose exec -T postgres pg_restore -U postgres -d momo --no-owner --no-privileges --exit-on-error --single-transaction < momo.dump
+          PAUSED=true docker compose up --build --wait gateway
+          echo "$before"
+          test "${before:0:3}" = 201
+          test "$(ask POST wallets "$wallet")" = "$before"
+          ask POST execute '{"kind":"payout","walletId":"x","amount":{"currency":"MWK","minor":"1"},"maxFee":{"currency":"MWK","minor":"0"},"beneficiaryId":"b","reference":"r","funding":{"scope":"direct"},"idempotencyKey":"k"}' | grep PAUSED
+      - if: failure()
+        run: docker compose logs --tail 100

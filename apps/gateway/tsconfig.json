@@ -1,0 +1,5 @@
+{
+  "extends": "../engine/tsconfig.json",
+  "include": ["index.ts", "worker.ts", "../../checks/workerd/gateway.ts"],
+  "exclude": []
+}

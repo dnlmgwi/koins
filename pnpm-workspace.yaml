@@ -1,0 +1,12 @@
+packages:
+  - packages/*
+  - packages/adapters/*
+  - apps/*
+allowBuilds:
+  # Both ship prebuilt binaries as platform packages.
+  esbuild: false
+  workerd: false
+  # PostgreSQL for tests. The install script only recreates library symlinks.
+  '@embedded-postgres/darwin-arm64': true
+  '@embedded-postgres/linux-arm64': true
+  '@embedded-postgres/linux-x64': true

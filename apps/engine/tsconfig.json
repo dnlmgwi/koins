@@ -1,0 +1,7 @@
+{
+  "extends": "../../tsconfig.json",
+  // Drizzle's declarations cover databases that are not installed.
+  "compilerOptions": { "lib": ["ES2022"], "types": ["@cloudflare/workers-types"], "resolveJsonModule": true, "skipLibCheck": true },
+  "include": ["*.ts", "../../checks/workerd/worker.ts"],
+  "exclude": ["drizzle.config.ts"]
+}

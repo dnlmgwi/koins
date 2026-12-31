@@ -1,0 +1,69 @@
+# One machine: HTTPS, the gateway and PostgreSQL. Copy .env.example to .env first. See docs/deploy.md.
+name: momo
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: momo
+      POSTGRES_PASSWORD: "${OWNER_PASSWORD:?set it in .env}"
+    volumes: ["postgres:/var/lib/postgresql"]
+    networks: [data]
+    healthcheck:
+      test: pg_isready -U postgres -d momo -h 127.0.0.1
+      interval: 5s
+      retries: 20
+
+  # Migrates the database and prepares the gateway's limited login, then exits.
+  # Also runs key commands: docker compose run --rm admin keys list
+  admin:
+    build: .
+    image: momo
+    entrypoint: [node, apps/gateway/admin.ts]
+    command: [setup]
+    environment:
+      OWNER_DATABASE_URL: postgres://postgres:${OWNER_PASSWORD}@postgres/momo
+      ENGINE_PASSWORD: "${ENGINE_PASSWORD:?set it in .env}"
+      PAWAPAY_ENVIRONMENT: ${PAWAPAY_ENVIRONMENT:-sandbox}
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  gateway:
+    image: momo
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://momo_engine:${ENGINE_PASSWORD}@postgres/momo
+      PAWAPAY_TOKEN: "${PAWAPAY_TOKEN:?set it in .env}"
+      PAWAPAY_ENVIRONMENT: ${PAWAPAY_ENVIRONMENT:-sandbox}
+      PUBLIC_URL: "https://${MOMO_DOMAIN:?set it in .env}"
+      PAUSED: ${PAUSED:-false}
+    volumes: ["wakeups:/data"]
+    networks: [data, web]
+    depends_on:
+      admin: { condition: service_completed_successfully }
+    # Also wakes payments whose alarm was lost.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 60s
+      timeout: 25s
+      start_period: 60s
+      start_interval: 2s
+
+  # Gets and renews the HTTPS certificate for MOMO_DOMAIN.
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${MOMO_DOMAIN} --to gateway:8080
+    ports: ["80:80", "443:443"]
+    volumes: ["certificates:/data"]
+    networks: [web]
+    depends_on: [gateway]
+
+networks:
+  data:
+  web:
+volumes:
+  postgres:
+  wakeups:
+  certificates:

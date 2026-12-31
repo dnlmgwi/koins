@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "ESNext.Disposable"],
+    "types": ["node"],
+    "skipLibCheck": true
+  },
+  "include": ["*.test.ts", "pawapay-sandbox.ts", "engine-bench.ts"]
+}

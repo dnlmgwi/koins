@@ -1,0 +1,14 @@
+{
+  "name": "@momo/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./approvals": "./approvals.ts",
+    "./client": "./client.ts"
+  },
+  "dependencies": {
+    "@momo/contracts": "workspace:*"
+  }
+}
